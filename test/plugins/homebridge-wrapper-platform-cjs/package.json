@@ -1,0 +1,8 @@
+{
+  "name": "homebridge-wrapper-platform-cjs",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "keywords": ["homebridge-plugin"],
+  "engines": { "homebridge": "^2.0.0" }
+}

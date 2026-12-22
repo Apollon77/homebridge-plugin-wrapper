@@ -88,17 +88,18 @@ jobs:
 
       - name: Extract the version and commit body from the tag
         id: extract_release
-        # The body may be multiline, therefore it is written as heredoc
+        # The body may be multiline, so it is written with a delimiter that does not occur in it
         run: |
           VERSION="${{ github.ref }}"
           VERSION=${VERSION##*/}
           VERSION=${VERSION##*v}
           echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
           BODY=$(git show -s --format=%b)
+          DELIMITER=$(uuidgen)
           {
-            echo "BODY<<EOF"
+            echo "BODY<<$DELIMITER"
             echo "$BODY"
-            echo "EOF"
+            echo "$DELIMITER"
           } >> "$GITHUB_OUTPUT"
 
       - name: Install Dependencies

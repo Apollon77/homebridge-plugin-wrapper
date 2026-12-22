@@ -40,13 +40,13 @@ function setupHTTPServer(port, callback) {
 describe('Homebridge Wrapper tests ...', function() {
 
     it('Initialize Homebridge', function (done) {
-        this.timeout(30000); // because of first install from npm
+        this.timeout(30000);
 
         var config = {
-            logger: {info: console.log, debug: console.log},
+            logger: {info: console.log, debug: console.log, warn: console.warn},
             homebridgeConfigPath: "./",
             customPluginPath: path.join(__dirname, 'plugins'),
-            characteristicPollingInterval: 30000,
+            characteristicPollingInterval: 3000,
             wrapperConfig: {
                 "accessories": [
                     {
@@ -216,7 +216,7 @@ describe('Homebridge Wrapper tests ...', function() {
     });
 
     it('Tests Homebridge Wrapper: Verify Init', function (done) {
-        this.timeout(10000); // because of first install from npm
+        this.timeout(10000);
 
         // the exact numbers depend on the versions of the plugins
         expect(Object.keys(allValues).length).to.be.above(100);
@@ -233,7 +233,7 @@ describe('Homebridge Wrapper tests ...', function() {
     });
 
     it('Tests Homebridge Wrapper: Test Change from inside', function (done) {
-        this.timeout(10000); // because of first install from npm
+        this.timeout(10000);
 
         request('http://127.0.0.1:61828/?accessoryId=switch1&state=true', function (error, response, body) {
             expect(error).to.be.null;
@@ -249,7 +249,7 @@ describe('Homebridge Wrapper tests ...', function() {
     });
 
     it('Tests Homebridge Wrapper: Test change via characteristic', function (done) {
-        this.timeout(10000); // because of first install from npm
+        this.timeout(10000);
 
         allChars['Switch name 1/Switch name 1/On'].setValue(false);
 
@@ -261,7 +261,7 @@ describe('Homebridge Wrapper tests ...', function() {
     });
 
     it('Tests Homebridge Wrapper: Test change via characteristic 2', function (done) {
-        this.timeout(10000); // because of first install from npm
+        this.timeout(10000);
 
         allChars['Switch name 1/Switch name 1/On'].setValue(true);
 
@@ -273,7 +273,7 @@ describe('Homebridge Wrapper tests ...', function() {
     });
 
     it('Tests Homebridge Wrapper: Test Change from inside 2', function (done) {
-        this.timeout(50000); // because of first install from npm
+        this.timeout(10000);
 
         lastHTTPRequest = null;
         request('http://127.0.0.1:61828/?accessoryId=switch1&state=false', function (error, response, body) {
@@ -284,7 +284,7 @@ describe('Homebridge Wrapper tests ...', function() {
                 expect(lastHTTPRequest).to.be.null;
                 expect(allValues['Switch name 1/Switch name 1/On']).to.be.false;
                 done();
-            }, 40000);
+            }, 5000);
         });
 
     });
@@ -311,7 +311,7 @@ describe('Homebridge Wrapper tests ...', function() {
     });
 
     it('End Homebridge Wrapper', function (done) {
-        this.timeout(10000); // because of first install from npm
+        this.timeout(10000);
 
         homebridgeWrapper.finish();
         setTimeout(function() {
@@ -321,7 +321,7 @@ describe('Homebridge Wrapper tests ...', function() {
     });
 
     it('Test Hap-types', function (done) {
-        this.timeout(10000); // because of first install from npm
+        this.timeout(10000);
 
         var types = require('../index.js').HapTypes;
         expect(types.OTHER_TCTYPE).to.be.equal(1);

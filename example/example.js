@@ -70,7 +70,6 @@ setTimeout(async () => {
         console.log('Switched on' + (err ? ': ' + err : ''));
 
         // clean up and let Homebridge persist last values
-        homebridgeWrapper.finish();
-        process.exit();
+        homebridgeWrapper.finish().then(() => process.exit());
     });
 }, 3000);

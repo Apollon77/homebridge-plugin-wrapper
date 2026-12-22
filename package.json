@@ -19,22 +19,17 @@
     "url": "https://github.com/Apollon77/homebridge-plugin-wrapper"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": "^22.20.0 || ^24 || ^26"
   },
   "dependencies": {
+    "chalk": "^6.0.1",
     "debug": "^4.4.3",
-    "futoin-hkdf": "^1.5.3",
-    "source-map-support": "^0.5.21",
-    "tslib": "^2.8.1",
-    "chalk": "^4.1.2",
-    "fs-extra": "^11.4.0",
-    "semver": "^7.8.5",
-    "mock-require": "^3.0.3"
+    "fs-extra": "^11.4.1",
+    "semver": "^7.8.6"
   },
   "devDependencies": {
     "@alcalzone/release-script": "^3.5.9",
     "chai": "^4.3.6",
-    "esbuild": "^0.28.2",
     "homebridge-http-webhooks": "^0.2.0",
     "homebridge-plugin-name": "git+https://git@github.com/Apollon77/homebridge-plugin-template",
     "istanbul": "^0.4.5",
@@ -47,7 +42,7 @@
   },
   "main": "index.js",
   "scripts": {
-    "test": "node node_modules/mocha/bin/mocha --exit",
+    "test": "mocha --exit test/testWrapper.js && mocha --exit test/testLifecycle.js",
     "release": "release-script",
     "vendor": "node scripts/vendor.mjs"
   },
@@ -55,8 +50,6 @@
     "index.js",
     "homebridge/",
     "hap-nodejs/",
-    "vendor-versions.json",
-    "LICENSE",
-    "README.md"
+    "mocks/"
   ]
 }
