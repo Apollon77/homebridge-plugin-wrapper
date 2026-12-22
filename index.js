@@ -95,6 +95,7 @@ function HomebridgeWrapper(config) {
     this.insecureAccess = config.insecureAccess;
     this.customPluginPath = config.customPluginPath;
     this.knownAccessories = {};
+    /** Listener per registered accessory. It also identifies the registration, see ___isRegistration() */
     this.changeListeners = new Map();
     this.finished = false;
 
@@ -117,10 +118,18 @@ function HomebridgeWrapper(config) {
             super(displayName, serialNumber);
         }
 
-        publish(info, allowInsecureRequest) {
+        async publish(info, allowInsecureRequest) {
+            if (that.finished) {
+                return;
+            }
             that.logger.info(`Homebridge Wrapper Bridge publish ${info.username}`);
             // Calling the method of the parent class
             return super.publish(info, allowInsecureRequest);
+        }
+
+        /** False if the accessory was removed, or removed and registered again, since `registration` was read */
+        ___isRegistration(accessory, registration) {
+            return that.changeListeners.get(accessory) === registration;
         }
 
         ___handleCharacteristicPolling(accessory, serviceOrNameOrUUID, characteristicOrNameOrUUID) {
@@ -154,6 +163,7 @@ function HomebridgeWrapper(config) {
                 // write-only (e.g. Identify): HAP-NodeJS rejects the read with HAPStatus.WRITE_ONLY_CHARACTERISTIC
                 return undefined;
             }
+            const registration = that.changeListeners.get(accessory);
             let value;
             try {
                 // calls the get handler of the plugin (HAP-NodeJS has no getValue(callback) anymore)
@@ -161,6 +171,9 @@ function HomebridgeWrapper(config) {
             } catch (e) {
                 // HAP status error, e.g. because the get handler of the plugin failed
                 value = undefined;
+            }
+            if (!this.___isRegistration(accessory, registration)) {
+                return value;
             }
             if (value !== undefined) {
                 const key = `${accessory.UUID}-${accessory.displayName}.${service.UUID}-${service.displayName}-${service.subtype}.${characteristic.UUID}-${characteristic.displayName}`;
@@ -289,7 +302,11 @@ function HomebridgeWrapper(config) {
         }
 
         async ___pollAccessory(accessory, isUpdate) {
+            const registration = that.changeListeners.get(accessory);
             for (const service of accessory.services) {
+                if (!this.___isRegistration(accessory, registration)) {
+                    return;
+                }
                 await this.___pollAccessoryService(accessory, service, isUpdate);
             }
         }
@@ -301,7 +318,11 @@ function HomebridgeWrapper(config) {
             if (!serviceOrNameOrUUID) {
                 return;
             }
+            const registration = that.changeListeners.get(accessory);
             for (const characteristic of serviceOrNameOrUUID.characteristics) {
+                if (!this.___isRegistration(accessory, registration)) {
+                    return;
+                }
                 await this.___getAndPollCharacteristic(accessory, serviceOrNameOrUUID, characteristic, isUpdate);
             }
         }
@@ -406,6 +427,9 @@ HomebridgeWrapper.prototype.init = function init() {
     // so the external accessories are intercepted by replacing that listener
     const origHandlePublishExternalAccessories = bridgeService.handlePublishExternalAccessories;
     const handlePublishExternalAccessories = async accessories => {
+        if (this.finished) {
+            return;
+        }
         for (const accessory of accessories) {
             if (!this.knownAccessories[accessory.UUID]) {
                 bridgeService.bridge.___wrapperAccessoryLogic(accessory._associatedHAPAccessory || accessory, true);
@@ -444,6 +468,7 @@ HomebridgeWrapper.prototype.finish = async function finish() {
     this.server = null;
     this.removeAllListeners();
     this.knownAccessories = {};
+    this.changeListeners.clear();
     for (const id of Object.keys(this.characteristicPollingTimeouts)) {
         clearTimeout(this.characteristicPollingTimeouts[id]);
     }

@@ -197,6 +197,38 @@ describe('Homebridge Wrapper lifecycle', function () {
         expect(accessory.reads).to.be.at.most(1);
     });
 
+    for (const registerAgain of [false, true]) {
+        it(`drops a pending read of a removed accessory${registerAgain ? ' that is registered again' : ''}`, async () => {
+            const name = `Pending ${registerAgain}`;
+            const accessory = platform.createSwitch(name);
+            const pending = [];
+            accessory
+                .getService(platform.hap.Service.Switch)
+                .getCharacteristic(platform.hap.Characteristic.On)
+                .onGet(() => new Promise(resolve => pending.push(resolve)));
+            const later = accessory.addService(new platform.hap.Service.ContactSensor(name));
+            let laterReads = 0;
+            later.getCharacteristic(platform.hap.Characteristic.ContactSensorState).onGet(() => {
+                laterReads++;
+                return 1;
+            });
+            platform.api.registerPlatformAccessories(PLUGIN, PLATFORM, [accessory]);
+            await sleep(POLLING_INTERVAL);
+            expect(pending).to.have.length(1);
+            platform.api.unregisterPlatformAccessories(PLUGIN, PLATFORM, [accessory]);
+            if (registerAgain) {
+                platform.api.registerPlatformAccessories(PLUGIN, PLATFORM, [accessory]);
+                await sleep(POLLING_INTERVAL);
+                expect(pending).to.have.length(2);
+            }
+            const before = eventsOf('change', name).filter(event => event.characteristic === 'On').length;
+            pending[0](false);
+            await sleep(POLLING_INTERVAL);
+            expect(eventsOf('change', name).filter(event => event.characteristic === 'On')).to.have.length(before);
+            expect(laterReads).to.equal(0);
+        });
+    }
+
     it('reports values and changes again after an accessory was removed and registered again', async () => {
         const accessory = register('Returning');
         await sleep(POLLING_INTERVAL * 2);
@@ -294,6 +326,21 @@ describe('Homebridge Wrapper in an application', function () {
             wrapper.finish().then(() => console.log('finished'));`);
         expect(output).to.not.include('added');
         expect(output).to.match(/launched\n[^]*shutdown\n[^]*finished\n/);
+    });
+
+    it('does not publish the bridge when a platform is ready after finish()', async () => {
+        const output = await runApp(`
+            const { server } = (wrapper.init(), wrapper);
+            const { bridge } = server.bridgeService;
+            let platformReady;
+            server.loadPlatforms = () => [new Promise(resolve => (platformReady = resolve))];
+            server.config.platforms = [{ platform: 'Slow' }];
+            server.api.on('didFinishLaunching', async () => {
+                await wrapper.finish();
+                platformReady();
+                setTimeout(() => console.log('published:', bridge.initialized), 200);
+            });`);
+        expect(output).to.include('published: false');
     });
 
     it('emits an error event when the start fails', async () => {
