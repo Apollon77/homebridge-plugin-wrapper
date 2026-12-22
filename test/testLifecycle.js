@@ -343,6 +343,15 @@ describe('Homebridge Wrapper in an application', function () {
         expect(output).to.include('published: false');
     });
 
+    it('finish() also completes when the start fails afterwards', async () => {
+        const output = await runApp(`
+            wrapper.init();
+            wrapper.server.api.on('didFinishLaunching', () => { throw new Error('Broken plugin'); });
+            wrapper.server.api.on('shutdown', () => console.log('shutdown'));
+            wrapper.finish().then(() => console.log('finished'));`);
+        expect(output).to.match(/shutdown\n[^]*finished\n/);
+    });
+
     it('emits an error event when the start fails', async () => {
         const output = await runApp(`
             wrapper.on('error', error => {

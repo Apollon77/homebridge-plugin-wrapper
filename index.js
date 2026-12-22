@@ -448,6 +448,10 @@ HomebridgeWrapper.prototype.init = function init() {
         this.server.api.once('didFinishLaunching', started);
         this.server.start().catch(error => {
             started();
+            if (this.finished) {
+                this.logger.debug(`Homebridge start failed after finish(): ${error}`);
+                return;
+            }
             this.emit('error', error);
         });
     });
