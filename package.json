@@ -34,7 +34,7 @@
     "homebridge-plugin-name": "git+https://git@github.com/Apollon77/homebridge-plugin-template",
     "istanbul": "^0.4.5",
     "mocha": "^10.0.0",
-    "nock": "^13.2.9",
+    "nock": "^15.0.7",
     "sinon": "^14.0.0"
   },
   "bugs": {
