@@ -35,7 +35,7 @@
     "istanbul": "^0.4.5",
     "mocha": "^10.0.0",
     "nock": "^15.0.7",
-    "sinon": "^14.0.0"
+    "sinon": "^22.1.0"
   },
   "bugs": {
     "url": "https://github.com/Apollon77/homebridge-plugin-wrapper/issues"
