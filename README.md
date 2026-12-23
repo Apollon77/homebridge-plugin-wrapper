@@ -1,5 +1,5 @@
 # homebridge-plugin-wrapper
-A wrapper to use Homebridge plugins without big dependecies in own projects
+A wrapper to use Homebridge plugins without big dependencies in own projects
 
 [![NPM version](http://img.shields.io/npm/v/homebridge-plugin-wrapper.svg)](https://www.npmjs.com/package/homebridge-plugin-wrapper)
 [![Downloads](https://img.shields.io/npm/dm/homebridge-plugin-wrapper.svg)](https://www.npmjs.com/package/homebridge-plugin-wrapper)
@@ -7,7 +7,7 @@ A wrapper to use Homebridge plugins without big dependecies in own projects
 
 
 ## Why a Homebridge Wrapper?
-Homebridge is a great project with currently more than 1200 available plugins, and many
+Homebridge is a great project with several thousand available plugins, and many
 active developers that provide integrations for many IoT devices.
 
 So the idea was to allow other Node-JS based projects to use the work done by
@@ -15,6 +15,28 @@ all the Homebridge-Plugin developers in their projects. I use it
 for ioBroker (https://iobroker.net).
 
 Also, very important is to note, that this project will NOT provide any "Bridge", it just interacts on data level with the plugins.
+
+## Which version do I need?
+
+| Wrapper | Homebridge | HAP-NodeJS | Node.js |
+|---|---|---|---|
+| 4.x | 2.6.0 | 2.4.0 | 22 (>= 22.20), 24, 26 |
+| 2.3.0 - 3.2.0 | 1.5.0 | 0.10.2 | >= 10.17 |
+| 2.2.x | 1.4.1 | 0.10.2 | >= 10.17 |
+| 2.1.x | 1.3.4 | 0.9.4 | >= 10.17 |
+| 2.0.3 | 1.1.6 | 0.7.9 | >= 10.17 |
+
+For older versions see the changelog.
+
+* Use 4.x for plugins that support Homebridge 2. These plugins usually have `^2.0.0` in `engines.homebridge` of their
+  `package.json`. Homebridge logs a warning if the range does not match, but still loads the plugin.
+* Use 3.2.0 for plugins that only work with Homebridge 1, or if you need an older Node.js version:
+  `npm install homebridge-plugin-wrapper@3`
+
+Each wrapper version contains exactly one Homebridge version. To use plugins that only work with Homebridge 1 and plugins that only
+work with Homebridge 2, run them in separate processes, each with its own wrapper version and its own `homebridgeConfigPath`.
+
+When you update from 3.x to 4.x, see the entries marked with BREAKING in the changelog.
 
 ## How it works?
 This project contains copies and slightly changed files from Homebridge and
@@ -68,7 +90,7 @@ The example contains code how to get and set values.
 * Cameras that use the WebRTC support of HAP-NodeJS do not work, because the `werift` package is not included.
 * Only one wrapper instance per process is possible: Homebridge and HAP-NodeJS allow only one storage path per process.
 * Plugins that are not compatible with Homebridge 2 do not work, e.g. plugins that still inherit from `Characteristic`
-  or `Service` in the old ES5 style (`Characteristic.call(this, ...)`), like `homebridge-sun-position`.
+  or `Service` in the old ES5 style (`Characteristic.call(this, ...)`), like `homebridge-sun-position`. Use version 3.2.0 for them, see "Which version do I need?".
 
 ## What's changed on Homebridge/HAP-NodeJS?
 * Homebridge: only the files needed by the server are copied
@@ -89,7 +111,8 @@ for this when the first instance is created.
 2. The script stops if a patch does not match anymore, or if the copies import a package that is not known yet. Then adjust
    `PATCHES` or `REPLACED_IMPORTS` in the script, or add the package to the `dependencies` in package.json.
 3. Compare the `dependencies` and `engines` in package.json with those of Homebridge.
-4. `npm test`
+4. Update the table in "Which version do I need?".
+5. `npm test`
 
 ## Todo
 * More/Better Documentation :-) (open Issue if you need it)
@@ -192,4 +215,4 @@ This Wrapper is based on the outstanding work and code from the following projec
 * [Homebridge](https://github.com/nfarina/homebridge) from [nfarina](http://twitter.com/nfarina)
 * [HAP-NodeJS](https://github.com/KhaosT/HAP-NodeJS) from [KhaosT](http://twitter.com/khaost)
 
-This project uses copies of most of the code from both projects tp provide the functionality
+This project uses copies of most of the code from both projects to provide the functionality
