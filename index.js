@@ -3,107 +3,87 @@
 /*jslint node: true */
 /*jslint esversion: 6 */
 
-const mock = require('mock-require');
-
 const inherits = require('util').inherits;
 const EventEmitter = require('events').EventEmitter;
 const fs = require('fs');
 const path = require('path');
+const { registerHooks } = require('module');
+const { pathToFileURL } = require('url');
 
-const hapTypes = require(`${__dirname}/hap-nodejs/accessories/types`);
+const HAP_DIR = path.join(__dirname, 'hap-nodejs', 'dist');
+
+const hapTypes = require('./hap-nodejs/dist/accessories/types.js');
 let User;
 let hap;
 let hapStorage;
 let Server;
-let ServerReq;
 let Service;
 let Accessory;
+let hapRedirected = false;
 
-function customStringify(v, func, intent) {
-    const cache = new Map();
-    return JSON.stringify(v, function (key, value) {
-        if (typeof value === 'object' && value !== null) {
-            if (cache.get(value)) {
-                // Circular reference found, discard key
-                return;
+/**
+ * Plugins that load HAP-NodeJS themselves (`require` or `import`) must get the copy of this package: Homebridge checks
+ * services and characteristics with `instanceof`. The redirection applies to the whole process.
+ */
+function redirectHapNodeJs() {
+    if (hapRedirected) {
+        return;
+    }
+    hapRedirected = true;
+    registerHooks({
+        resolve(specifier, context, nextResolve) {
+            const match = /^(?:@homebridge\/)?hap-nodejs(?:\/dist)?(?:\/(.+?))?(?:\.js)?$/.exec(specifier);
+            const target = match && path.join(HAP_DIR, match[1] || '');
+            const file = match && [`${target}.js`, path.join(target, 'index.js')].find(candidate => fs.existsSync(candidate));
+            if (file) {
+                return { url: pathToFileURL(file).href, format: 'module', shortCircuit: true };
             }
-            // Store value in our map
-            cache.set(value, true);
+            return nextResolve(specifier, context);
         }
-        return value;
-    }, intent);
+    });
 }
 
+/**
+ * Homebridge configuration without everything that needs a published bridge: child bridges are separate processes whose
+ * accessories the wrapper cannot access, and the Matter runtime is not part of this package.
+ */
+function createHomebridgeConfig(wrapperConfig) {
+    const { ports, matterPorts, ...config } = wrapperConfig;
+    const { port, advertiser, matter, ...bridge } = config.bridge || {
+        "name": "Homebridge-Wrapper-Bridge",
+        "username": "FF:FF:FF:FF:FF:FF",
+        "pin": "482-19-357",
+    };
+    // Homebridge would append an ID to the name of external accessories after they were reported
+    config.bridge = { ...bridge, hap: { disableIdentifyingMaterial: true } };
+    for (const section of ['accessories', 'platforms']) {
+        if (Array.isArray(config[section])) {
+            config[section] = config[section].map(entry => {
+                if (!entry || typeof entry !== 'object') {
+                    return entry;
+                }
+                const { _bridge, ...rest } = entry;
+                return rest;
+            });
+        }
+    }
+    return config;
+}
 
 function HomebridgeWrapper(config) {
     const that = this;
 
-    mock('hap-nodejs', './hap-nodejs');
-    mock('hap-nodejs/accessories/types.js', './hap-nodejs/accessories/types.js');
-    mock('hap-nodejs/lib/util/once', './hap-nodejs/lib/util/once');
-    mock(path.join(__dirname, '/hap-nodejs/lib/util/eventedhttp.js'), {
-        EventedHTTPServer: function () {
-            this.listen = function () {
-            };
-            this.stop = function () {
-            };
-            this.sendEvent = function () {
-            };
-            this.on = function () {
-            };
-            this.broadcastEvent = function () {
-            };
+    redirectHapNodeJs();
 
-            that.logger.debug('Fake EventedHTTPServer initialized');
-            return this;
-        }
-    });
-    mock('qrcode-terminal', {
-        generate: function () {
-        }
-    });
-    mock('tweetnacl', {
-        sign: {
-            keyPair: function () {
-                return {secretKey: '', publicKey: ''};
-            }
-        }
-    });
-    mock('fast-srp-hap', {});
-    mock('bonjour-hap', function () {
-        return {
-            publish: function () {
-                return {
-                    updateTxt: function () {
-                    },
-                    stop: function () {
-                    },
-                    destroy: function () {
-                    },
-                }
-            },
-            destroy: function () {
-            }
-        }
-    });
-    mock('@homebridge/ciao', function () {
-    });
-    mock('@homebridge/dbus-native', function () {
-    });
-    mock(path.join(__dirname, '/homebridge/version.js'), path.join(__dirname, '/homebridge-version.js'));
-
-
-    User = require(path.join(__dirname, 'homebridge/user')).User;
-    hap = require('./hap-nodejs');
-    hapStorage = require(path.join(__dirname, 'hap-nodejs/lib/model/HAPStorage')).HAPStorage;
-
-    ServerReq = require(path.join(__dirname, 'homebridge/server'));
-    Server = ServerReq.Server;
+    User = require('./homebridge/dist/user.js').User;
+    hap = require('./hap-nodejs/dist/index.js');
+    hapStorage = hap.HAPStorage;
+    Server = require('./homebridge/dist/server.js').Server;
     Service = hap.Service;
     Accessory = hap.Accessory;
-    const homebridgeLogger = require(path.join(__dirname, 'homebridge/logger'));
+    const { Logger } = require('./homebridge/dist/logger.js');
     if (config.debugModeEnabled) {
-        homebridgeLogger.setDebugEnabled(true);
+        Logger.setDebugEnabled(true);
     }
 
     this.logger = config.logger;
@@ -113,45 +93,46 @@ function HomebridgeWrapper(config) {
     this.characteristicPollingTimeouts = {};
     this.characteristicValues = {};
     this.insecureAccess = config.insecureAccess;
+    this.customPluginPath = config.customPluginPath;
     this.knownAccessories = {};
-
-    if (!this.wrapperConfig.bridge) {
-        this.wrapperConfig.bridge = {
-            "name": "Homebridge-Wrapper-Bridge",
-            "username": "FF:FF:FF:FF:FF:FF",
-            "port": 0,
-            "pin": "0",
-//            "advertiser": "ciao"
-        };
-    }
+    /** Listener per registered accessory. It also identifies the registration, see ___isRegistration() */
+    this.changeListeners = new Map();
+    this.finished = false;
 
     try {
         if (!fs.existsSync(config.homebridgeConfigPath)) {
             fs.mkdirSync(config.homebridgeConfigPath);
         }
-        // some Plugins want to have config file
-        fs.writeFileSync(path.join(config.homebridgeConfigPath, 'config.json'), JSON.stringify(this.wrapperConfig));
+        // Homebridge reads its configuration from this file, some plugins too
+        fs.writeFileSync(path.join(config.homebridgeConfigPath, 'config.json'), JSON.stringify(createHomebridgeConfig(this.wrapperConfig)));
     }
     catch (e) {
         that.logger.warn(` Error writing ${path.join(config.homebridgeConfigPath, 'config.json')} - Some Plugins may need that.`);
     }
     User.setStoragePath(config.homebridgeConfigPath);
 
-    function WrapperBridge(displayName, serialNumber) {
-        that.logger.debug(`Homebridge Wrapper Bridge constructor displayName=${displayName}, UUID=${serialNumber}`);
-        WrapperBridge.super_.call(this, displayName, serialNumber);
+    // The Bridge of HAP-NodeJS is an ES class, so it is extended with a class (not with util.inherits)
+    class WrapperBridge extends hap.Bridge {
+        constructor(displayName, serialNumber) {
+            that.logger.debug(`Homebridge Wrapper Bridge constructor displayName=${displayName}, UUID=${serialNumber}`);
+            super(displayName, serialNumber);
+        }
 
-        this._origPublish = this.publish;
-        this._origAddBridgedAccessory = this.addBridgedAccessory;
-
-        this.publish = function(info, allowInsecureRequest) {
-            that.logger.info(`Homebridge Wrapper Bridge publish ${customStringify(info)}`);
-            // Вызов метода родительского класса
+        async publish(info, allowInsecureRequest) {
+            if (that.finished) {
+                return;
+            }
+            that.logger.info(`Homebridge Wrapper Bridge publish ${info.username}`);
             // Calling the method of the parent class
-            this._origPublish.call(this, info, allowInsecureRequest);
-        };
+            return super.publish(info, allowInsecureRequest);
+        }
 
-        this.___handleCharacteristicPolling = function(accessory, serviceOrNameOrUUID, characteristicOrNameOrUUID) {
+        /** False if the accessory was removed, or removed and registered again, since `registration` was read */
+        ___isRegistration(accessory, registration) {
+            return that.changeListeners.get(accessory) === registration;
+        }
+
+        ___handleCharacteristicPolling(accessory, serviceOrNameOrUUID, characteristicOrNameOrUUID) {
             const service = typeof serviceOrNameOrUUID === 'string' ? accessory.services.find(s => s.displayName === serviceOrNameOrUUID || s.UUID === serviceOrNameOrUUID) : serviceOrNameOrUUID;
             const characteristic = typeof characteristicOrNameOrUUID === 'string' ? service.characteristics.find(c => c.displayName === characteristicOrNameOrUUID || c.UUID === characteristicOrNameOrUUID) : characteristicOrNameOrUUID;
             let pollingInterval;
@@ -160,19 +141,16 @@ function HomebridgeWrapper(config) {
             } else {
                 pollingInterval = that.characteristicPollingInterval;
             }
-            //that.logger.debug('Interval: char=' + characteristic.displayName + ' ; interval= ' + customStringify(pollingInterval));
-            if (pollingInterval) {
+            if (pollingInterval && that.knownAccessories[accessory.UUID] === accessory) {
                 const key = `${accessory.UUID}-${accessory.displayName}.${service.UUID}-${service.displayName}-${service.subtype}.${characteristic.UUID}-${characteristic.displayName}`;
-                //that.logger.debug('POLLING: char=' + characteristic.displayName + ' ; interval= ' + customStringify(pollingInterval));
                 if (that.characteristicPollingTimeouts[key]) {
                     clearTimeout(that.characteristicPollingTimeouts[key]);
                 }
                 that.characteristicPollingTimeouts[key] = setTimeout(() => {
                     delete that.characteristicPollingTimeouts[key];
                     const currService = accessory.services.find(s => s.UUID === service.UUID && s.displayName === service.displayName && s.subtype === service.subtype);
-                    const currCharacteristic = currService.characteristics.find(c => c.UUID === characteristic.UUID && c.displayName === characteristic.displayName);
+                    const currCharacteristic = currService && currService.characteristics.find(c => c.UUID === characteristic.UUID && c.displayName === characteristic.displayName);
                     if (!currCharacteristic) {
-                        //console.log(`Characteristic not found: ${serviceUUID}/${characteristicUUID} in ${accessory.displayName}`);
                         return;
                     }
                     this.___getAndPollCharacteristic(accessory, currService, currCharacteristic, false);
@@ -180,38 +158,53 @@ function HomebridgeWrapper(config) {
             }
         }
 
-        this.___getAndPollCharacteristic = async function(accessory, service, characteristic, isUpdate) {
-            return new Promise(resolve => characteristic.getValue((err, value) => {
-                if (!err) {
-                    const key = `${accessory.UUID}-${accessory.displayName}.${service.UUID}-${service.displayName}-${service.subtype}.${characteristic.UUID}-${characteristic.displayName}`;
-                    if (!that.characteristicValues[key] || that.characteristicValues[key].val !== value || isUpdate) {
-                        // for accessory updates we should check if we need to repost the value
-                        that.characteristicValues[key] = {
-                            val: value,
-                            ts: Date.now()
-                        };
-                        that.emit('characteristic-value-change', {
-                            accessory,
-                            service,
-                            characteristic,
-                            newValue: value
-                        });
-                        that.emit('characteristic-value-update', {
-                            accessory,
-                            service,
-                            characteristic,
-                            newValue: value
-                        });
-                    }
-                } else {
-                    value = undefined;
+        async ___getAndPollCharacteristic(accessory, service, characteristic, isUpdate) {
+            if (characteristic.props && characteristic.props.perms && !characteristic.props.perms.includes('pr')) {
+                // write-only (e.g. Identify): HAP-NodeJS rejects the read with HAPStatus.WRITE_ONLY_CHARACTERISTIC
+                return undefined;
+            }
+            const registration = that.changeListeners.get(accessory);
+            let value;
+            try {
+                // calls the get handler of the plugin (HAP-NodeJS has no getValue(callback) anymore)
+                value = await characteristic.handleGetRequest();
+            } catch (e) {
+                // HAP status error, e.g. because the get handler of the plugin failed
+                value = undefined;
+            }
+            if (!this.___isRegistration(accessory, registration)) {
+                return value;
+            }
+            if (value !== undefined) {
+                const key = `${accessory.UUID}-${accessory.displayName}.${service.UUID}-${service.displayName}-${service.subtype}.${characteristic.UUID}-${characteristic.displayName}`;
+                if (!that.characteristicValues[key] || that.characteristicValues[key].val !== value || isUpdate) {
+                    // for accessory updates we should check if we need to repost the value
+                    that.characteristicValues[key] = {
+                        val: value,
+                        ts: Date.now()
+                    };
+                    that.emit('characteristic-value-change', {
+                        accessory,
+                        service,
+                        characteristic,
+                        newValue: value
+                    });
+                    that.emit('characteristic-value-update', {
+                        accessory,
+                        service,
+                        characteristic,
+                        newValue: value
+                    });
                 }
-                this.___handleCharacteristicPolling(accessory, service, characteristic);
-                resolve(value);
-            }));
+            }
+            this.___handleCharacteristicPolling(accessory, service, characteristic);
+            return value;
         }
 
-        this.___wrapperAccessoryLogic = async function(accessory, external, isUpdate) {
+        async ___wrapperAccessoryLogic(accessory, external, isUpdate) {
+            if (that.finished) {
+                return;
+            }
             if (that.knownAccessories[accessory.UUID]) {
                 that.logger.debug(`Accessory ${accessory.displayName} with ID ${accessory.UUID} already known`);
                 for (const key of Object.keys(that.characteristicPollingTimeouts)) {
@@ -262,10 +255,10 @@ function HomebridgeWrapper(config) {
                 this.___handleCharacteristicPolling(accessory, data.service, data.characteristic);
             };
 
-            if (!isUpdate) {
-                accessory.on('service-characteristic-change', (data) => {
-                    changeEventHandler(accessory, data);
-                });
+            if (!that.changeListeners.has(accessory)) {
+                const changeListener = data => changeEventHandler(accessory, data);
+                that.changeListeners.set(accessory, changeListener);
+                accessory.on('service-characteristic-change', changeListener);
             }
 
             that.knownAccessories[accessory.UUID] = accessory;
@@ -273,11 +266,7 @@ function HomebridgeWrapper(config) {
             await this.___pollAccessory(accessory, isUpdate);
         }
 
-        this.___wrapperAccessoryRemoveLogic = function(accessory) {
-            if (that.knownAccessories[accessory.UUID] && !that.knownAccessories[accessory.UUID] === accessory) {
-                that.logger.debug(`Accessory ${accessory.displayName} with ID ${accessory.UUID} to remove but not the same object as we know`);
-                return;
-            }
+        ___wrapperAccessoryRemoveLogic(accessory) {
             if (that.knownAccessories[accessory.UUID]) {
                 that.logger.debug(`Delete Accessory ${accessory.displayName} with ID ${accessory.UUID}`);
                 for (const key of Object.keys(that.characteristicPollingTimeouts)) {
@@ -289,39 +278,56 @@ function HomebridgeWrapper(config) {
                 }
             }
             delete that.knownAccessories[accessory.UUID];
+            for (const key of Object.keys(that.characteristicValues)) {
+                if (key.startsWith(`${accessory.UUID}-`)) {
+                    delete that.characteristicValues[key];
+                }
+            }
+            const changeListener = that.changeListeners.get(accessory);
+            if (changeListener) {
+                accessory.removeListener('service-characteristic-change', changeListener);
+                that.changeListeners.delete(accessory);
+            }
 
             that.emit('removeAccessory', accessory);
         }
 
-        this.addBridgedAccessory = function(accessory, deferUpdate) {
-            // Вызов метода родительского класса
+        addBridgedAccessory(accessory, deferUpdate) {
             // Calling the method of the parent class
-            accessory = this._origAddBridgedAccessory.call(this, accessory, deferUpdate);
-            that.logger.debug(`Homebridge Wrapper Bridge addBridgedAccessory ${customStringify(accessory)}`); //OK
+            accessory = super.addBridgedAccessory(accessory, deferUpdate);
+            that.logger.debug(`Homebridge Wrapper Bridge addBridgedAccessory ${accessory.displayName} (${accessory.UUID})`);
 
             this.___wrapperAccessoryLogic(accessory);
             return accessory;
-        };
+        }
 
-        this.___pollAccessory = async function ___pollAccessory(accessory, isUpdate) {
+        async ___pollAccessory(accessory, isUpdate) {
+            const registration = that.changeListeners.get(accessory);
             for (const service of accessory.services) {
+                if (!this.___isRegistration(accessory, registration)) {
+                    return;
+                }
                 await this.___pollAccessoryService(accessory, service, isUpdate);
             }
-        };
+        }
 
-        this.___pollAccessoryService = async function ___pollAccessoryService(accessory, serviceOrNameOrUUID, isUpdate) {
+        async ___pollAccessoryService(accessory, serviceOrNameOrUUID, isUpdate) {
             if (typeof serviceOrNameOrUUID === 'string') {
                 serviceOrNameOrUUID = accessory.services.find(s => s.displayName === serviceOrNameOrUUID || s.UUID === serviceOrNameOrUUID);
             }
             if (!serviceOrNameOrUUID) {
                 return;
             }
+            const registration = that.changeListeners.get(accessory);
             for (const characteristic of serviceOrNameOrUUID.characteristics) {
+                if (!this.___isRegistration(accessory, registration)) {
+                    return;
+                }
                 await this.___getAndPollCharacteristic(accessory, serviceOrNameOrUUID, characteristic, isUpdate);
             }
-        };
+        }
 
-        this.___pollAccessoryServiceCharacteristic = async function ___pollAccessoryServiceCharacteristic(accessory, serviceOrNameOrUUID, characteristicOrNameOrUUID, isUpdate) {
+        async ___pollAccessoryServiceCharacteristic(accessory, serviceOrNameOrUUID, characteristicOrNameOrUUID, isUpdate) {
             if (typeof serviceOrNameOrUUID === 'string') {
                 serviceOrNameOrUUID = accessory.services.find(s => s.displayName === serviceOrNameOrUUID || s.UUID === serviceOrNameOrUUID);
             }
@@ -333,18 +339,16 @@ function HomebridgeWrapper(config) {
                 return;
             }
             return this.___getAndPollCharacteristic(accessory, serviceOrNameOrUUID, characteristicOrNameOrUUID, isUpdate);
-        };
+        }
+
+        getBridgedAccessoryByUUID(uuid) {
+            return this.bridgedAccessories.find(accessory => accessory.UUID === uuid);
+        }
+
+        getBridgedAccessoryByName(name) {
+            return this.bridgedAccessories.find(accessory => accessory.displayName === name);
+        }
     }
-
-    inherits(WrapperBridge, hap.Bridge);
-
-    WrapperBridge.prototype.getBridgedAccessoryByUUID = function (uuid) {
-      return this.bridgedAccessories.find(accessory => accessory.UUID === uuid);
-    };
-
-    WrapperBridge.prototype.getBridgedAccessoryByName = function (name) {
-      return this.bridgedAccessories.find(accessory => accessory.displayName === name);
-    };
 
     this.WrapperBridge = WrapperBridge;
 
@@ -371,9 +375,11 @@ HomebridgeWrapper.prototype.init = function init() {
     hapStorage.setCustomStoragePath(User.persistPath());
 
     const serverOpts = {
-        config: this.wrapperConfig,
+        // Homebridge reads the config itself from config.json (written in the constructor)
         hideQRCode: true,
-        insecureAccess: this.insecureAccess
+        insecureAccess: this.insecureAccess,
+        // additional directory to search for plugins
+        customPluginPath: this.customPluginPath,
     };
     this.server = new Server(serverOpts);
     this.server.bridgeService.bridge = new this.WrapperBridge(this.server.config.bridge.name, hap.uuid.generate("HomeBridge"));
@@ -394,55 +400,93 @@ HomebridgeWrapper.prototype.init = function init() {
         this.server.setServerStatus(this.server.serverStatus);
     });
 
-    this.server.bridgeService.api.on('updatePlatformAccessories', (accessories) => {
+    const bridgeService = this.server.bridgeService;
+    bridgeService.api.on('updatePlatformAccessories', (accessories) => {
+        if (!Array.isArray(accessories)) {
+            return;
+        }
+        accessories.forEach(accessory => {
+            // Homebridge ignores updates of accessories that are not registered
+            if (!accessory._associatedHAPAccessory || !this.knownAccessories[accessory.UUID]) return;
+
+            bridgeService.bridge.___wrapperAccessoryLogic(accessory._associatedHAPAccessory, false, true)
+        });
+    });
+
+    bridgeService.api.on('unregisterPlatformAccessories', (accessories) => {
         if (!Array.isArray(accessories)) {
             return;
         }
         accessories.forEach(accessory => {
             if (!accessory._associatedHAPAccessory) return;
-
-            this.server.bridgeService.bridge.___wrapperAccessoryLogic(accessory._associatedHAPAccessory, false, true)
+            bridgeService.bridge.___wrapperAccessoryRemoveLogic(accessory._associatedHAPAccessory)
         });
     });
 
-    this.server.bridgeService.api.on('unregisterPlatformAccessories', (accessories) => {
-        if (!Array.isArray(accessories)) {
+    // Homebridge binds handlePublishExternalAccessories to the API event in the BridgeService constructor,
+    // so the external accessories are intercepted by replacing that listener
+    const origHandlePublishExternalAccessories = bridgeService.handlePublishExternalAccessories;
+    const handlePublishExternalAccessories = async accessories => {
+        if (this.finished) {
             return;
         }
-        accessories.forEach(accessory => {
-            if (!accessory._associatedHAPAccessory) return;
-            this.server.bridgeService.bridge.___wrapperAccessoryRemoveLogic(accessory._associatedHAPAccessory)
-        });
-    });
-
-    const origHandlePublishExternalAccessories = this.server.bridgeService.handlePublishExternalAccessories;
-    this.server.bridgeService.handlePublishExternalAccessories = async accessories => {
         for (const accessory of accessories) {
-            this.server.bridgeService.bridge.___wrapperAccessoryLogic(accessory, true);
+            if (!this.knownAccessories[accessory.UUID]) {
+                bridgeService.bridge.___wrapperAccessoryLogic(accessory._associatedHAPAccessory || accessory, true);
+            }
         }
-        return origHandlePublishExternalAccessories.call(this.server.bridgeService, accessories);
-    }
+        return origHandlePublishExternalAccessories.call(bridgeService, accessories);
+    };
+    bridgeService.api.removeAllListeners('publishExternalAccessories');
+    bridgeService.api.on('publishExternalAccessories', handlePublishExternalAccessories);
 
-    this.server.start();
+    this.starting = new Promise(resolve => {
+        const started = () => {
+            this.starting = null;
+            resolve();
+        };
+        this.server.api.once('didFinishLaunching', started);
+        this.server.start().catch(error => {
+            started();
+            if (this.finished) {
+                this.logger.debug(`Homebridge start failed after finish(): ${error}`);
+                return;
+            }
+            this.emit('error', error);
+        });
+    });
 };
 
-HomebridgeWrapper.prototype.finish = function finish() {
-    if (this.server) {
-        this.server.teardown();
-        // Save cached accessories to persist storage.
-        this.server.bridgeService && this.server.bridgeService.saveCachedPlatformAccessoriesOnDisk();
-    }
-    this.removeAllListeners();
+/**
+ * Stops the polling and all events, tells the plugins to shut down and saves the cached accessories. All of this happens
+ * before the method returns, except while Homebridge still loads the plugins: they are told to shut down afterwards.
+ *
+ * @returns {Promise<void>} resolves when the shutdown is complete, including the HAP-NodeJS records on disk (Homebridge
+ * waits at most 2 seconds for them)
+ */
+HomebridgeWrapper.prototype.finish = async function finish() {
+    const server = this.server;
+    const teardown = server && !this.starting ? server.teardown() : null;
+
+    this.finished = true;
     this.server = null;
-    if (this.characteristicPollingInterval || this.characteristicPollingList) {
-        for (const id of Object.keys(this.characteristicPollingTimeouts)) {
-            clearTimeout(this.characteristicPollingTimeouts[id]);
-        }
+    this.removeAllListeners();
+    this.knownAccessories = {};
+    this.changeListeners.clear();
+    for (const id of Object.keys(this.characteristicPollingTimeouts)) {
+        clearTimeout(this.characteristicPollingTimeouts[id]);
     }
+    this.characteristicPollingTimeouts = {};
+
+    if (server && !teardown) {
+        await this.starting;
+        await server.teardown();
+    }
+    await teardown;
 };
 
 HomebridgeWrapper.prototype.getAccessoryByName = function getAccessoryByName(name) {
-    return this.server.getBridge().getBridgedAccessoryByName(name);
+    return this.server.bridgeService.bridge.getBridgedAccessoryByName(name);
 };
 
 HomebridgeWrapper.prototype.getServiceByName = function getServiceByName(accessoryName, serviceName) {
@@ -455,7 +499,7 @@ HomebridgeWrapper.prototype.getCharacteristicByName = function getCharacteristic
 
 
 HomebridgeWrapper.prototype.getAccessoryByUUID = function getAccessoryByUUID(uuid) {
-    return this.server.getBridge().getBridgedAccessoryByUUID(uuid);
+    return this.server.bridgeService.bridge.getBridgedAccessoryByUUID(uuid);
 };
 
 HomebridgeWrapper.prototype.getServiceByUUID = function getServiceByUUID(accessoryUUID, serviceUUID) {

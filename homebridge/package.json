@@ -1,0 +1,10 @@
+{
+  "name": "homebridge",
+  "version": "2.6.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": "^22.20.0 || ^24 || ^26"
+  }
+}

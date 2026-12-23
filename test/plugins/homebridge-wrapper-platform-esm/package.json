@@ -1,0 +1,9 @@
+{
+  "name": "homebridge-wrapper-platform-esm",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "keywords": ["homebridge-plugin"],
+  "engines": { "homebridge": "^2.0.0" }
+}
