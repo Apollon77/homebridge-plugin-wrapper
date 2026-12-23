@@ -102,7 +102,7 @@ jobs:
           VERSION=${VERSION##*v}
           echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
           BODY=$(git show -s --format=%b)
-          DELIMITER=$(uuidgen)
+          DELIMITER=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
           {
             echo "BODY<<$DELIMITER"
             echo "$BODY"
