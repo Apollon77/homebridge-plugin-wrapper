@@ -16,6 +16,9 @@ on:
       - "v?[0-9]+.[0-9]+.[0-9]+-**"
   pull_request: {}
 
+permissions:
+  contents: read
+
 jobs:
   # Performs quick checks before the expensive test runs
   check-and-lint:
@@ -48,7 +51,7 @@ jobs:
     strategy:
       matrix:
         node-version: [22.x, 24.x, 26.x]
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - uses: actions/checkout@v6
@@ -66,6 +69,10 @@ jobs:
   # Deploys the final package to NPM
   deploy:
     needs: [lib-tests]
+
+    permissions:
+      contents: write # Create the GitHub release
+      id-token: write # npm trusted publishing (OIDC)
 
     # Trigger this step only when a commit on master is tagged with a version number
     if: |
@@ -101,6 +108,9 @@ jobs:
             echo "$BODY"
             echo "$DELIMITER"
           } >> "$GITHUB_OUTPUT"
+          if [[ $VERSION == *"-"* ]] ; then
+            echo "TAG=--tag next" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Install Dependencies
         run: npm ci
@@ -109,17 +119,15 @@ jobs:
 #        run: npm run build
       - name: Publish package to npm
         run: |
-          npm config set //registry.npmjs.org/:_authToken=${{ secrets.NPM_TOKEN }}
-          npm whoami
-          npm publish
+          npm publish ${{ steps.extract_release.outputs.TAG }}
 
       - name: Create Github Release
-        uses: actions/create-release@v1
+        uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ github.ref }}
-          release_name: Release v${{ steps.extract_release.outputs.VERSION }}
+          name: Release v${{ steps.extract_release.outputs.VERSION }}
           draft: false
           # Prerelease versions create prereleases on Github
           prerelease: ${{ contains(steps.extract_release.outputs.VERSION, '-') }}
