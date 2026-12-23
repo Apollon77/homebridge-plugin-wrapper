@@ -31,7 +31,6 @@
     "@alcalzone/release-script": "^5.2.1",
     "chai": "^6.3.0",
     "homebridge-http-webhooks": "^0.2.0",
-    "homebridge-plugin-name": "git+https://git@github.com/Apollon77/homebridge-plugin-template",
     "mocha": "^12.0.3"
   },
   "bugs": {
