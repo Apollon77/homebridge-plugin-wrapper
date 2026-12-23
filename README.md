@@ -34,7 +34,9 @@ For older versions see the changelog.
   `npm install homebridge-plugin-wrapper@3`
 
 Each wrapper version contains exactly one Homebridge version. To use plugins that only work with Homebridge 1 and plugins that only
-work with Homebridge 2, run them in separate processes, each with its own wrapper version. When you update from 3.x to 4.x, see the entries marked with BREAKING in the changelog.
+work with Homebridge 2, run them in separate processes, each with its own wrapper version and its own `homebridgeConfigPath`.
+
+When you update from 3.x to 4.x, see the entries marked with BREAKING in the changelog.
 
 ## How it works?
 This project contains copies and slightly changed files from Homebridge and
