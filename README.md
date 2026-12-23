@@ -122,7 +122,7 @@ for this when the first instance is created.
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 4.0.0 (2026-12-23)
 * BREAKING: Homebridge 2.6.0 and HAP-NodeJS 2.4.0, Node.js 22 (>= 22.20), 24 or 26 required. Plugins must be compatible with Homebridge 2
 * BREAKING: `characteristic.getValue(callback)` does not exist in HAP-NodeJS 2 anymore, use `await characteristic.handleGetRequest()`
 * BREAKING: The copies are ES modules now and moved to `homebridge/dist` and `hap-nodejs/dist`
