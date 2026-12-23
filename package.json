@@ -32,10 +32,7 @@
     "chai": "^6.3.0",
     "homebridge-http-webhooks": "^0.2.0",
     "homebridge-plugin-name": "git+https://git@github.com/Apollon77/homebridge-plugin-template",
-    "istanbul": "^0.4.5",
-    "mocha": "^12.0.3",
-    "nock": "^15.0.7",
-    "sinon": "^22.1.0"
+    "mocha": "^12.0.3"
   },
   "bugs": {
     "url": "https://github.com/Apollon77/homebridge-plugin-wrapper/issues"
