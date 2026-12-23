@@ -18,6 +18,14 @@ const PLUGIN = 'homebridge-wrapper-platform-cjs';
 const PLATFORM = 'WrapperTestPlatform';
 const POLLING_INTERVAL = 50;
 
+/** Returns after 10 s also when the condition is not met, so that the assertions of the test report what is missing. */
+async function waitUntil(condition) {
+    const end = Date.now() + 10000;
+    while (!condition() && Date.now() < end) {
+        await sleep(10);
+    }
+}
+
 describe('Homebridge Wrapper lifecycle', function () {
     this.timeout(20000);
 
@@ -104,8 +112,10 @@ describe('Homebridge Wrapper lifecycle', function () {
         expect(platform.hap.HAPLibraryVersion()).to.equal(require('../hap-nodejs/package.json').version);
     });
 
-    it('publishes the bridge without opening a port', () => {
-        expect(wrapper.server.bridgeService.bridge.initialized).to.equal(true);
+    it('publishes the bridge without opening a port', async () => {
+        const { bridge } = wrapper.server.bridgeService;
+        await waitUntil(() => bridge.initialized);
+        expect(bridge.initialized).to.equal(true);
         expect(listenCalls).to.deep.equal([]);
     });
 
@@ -246,7 +256,7 @@ describe('Homebridge Wrapper lifecycle', function () {
         expect(platform.api.listenerCount('publishExternalAccessories')).to.equal(1);
         const accessory = platform.createSwitch('External');
         platform.api.publishExternalAccessories(PLUGIN, [accessory]);
-        await sleep(POLLING_INTERVAL * 4);
+        await waitUntil(() => accessory._associatedHAPAccessory.initialized && accessory.reads > 0);
         platform.api.publishExternalAccessories(PLUGIN, [accessory]);
         expect(eventsOf('addExternalAccessory', 'External')).to.have.length(1);
         expect(accessory._associatedHAPAccessory.displayName).to.equal('External');
@@ -332,15 +342,22 @@ describe('Homebridge Wrapper in an application', function () {
         const output = await runApp(`
             const { server } = (wrapper.init(), wrapper);
             const { bridge } = server.bridgeService;
+            const publish = bridge.publish;
+            bridge.publish = (...args) => {
+                console.log('publish requested');
+                return publish.apply(bridge, args);
+            };
+            const HapBridge = Object.getPrototypeOf(bridge.constructor);
+            HapBridge.prototype.publish = async () => console.log('published');
             let platformReady;
             server.loadPlatforms = () => [new Promise(resolve => (platformReady = resolve))];
             server.config.platforms = [{ platform: 'Slow' }];
             server.api.on('didFinishLaunching', async () => {
                 await wrapper.finish();
                 platformReady();
-                setTimeout(() => console.log('published:', bridge.initialized), 200);
             });`);
-        expect(output).to.include('published: false');
+        expect(output).to.include('publish requested');
+        expect(output).to.not.include('published');
     });
 
     it('finish() also completes when the start fails afterwards', async () => {
